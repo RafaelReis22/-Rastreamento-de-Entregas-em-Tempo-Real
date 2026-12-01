@@ -1,64 +1,83 @@
-/**
- * Simulador de Telemetria GPS em Tempo Real
- * Simula a movimentação de um entregador em São Paulo enviando pings de GPS a cada 2 segundos.
- * Uso: node infra/scripts/gps-simulator.js
- */
+#!/usr/bin/env node
+// Simula o GPS dos entregadores em rota para ver o console de despacho ao vivo.
+// Entra pelo api-gateway, lê as entregas IN_TRANSIT e envia pings ao tracking-service
+// (que publica no Kafka -> websocket-service -> console).
+//
+// Uso:
+//   node infra/scripts/gps-simulator.js --email despacho@exemplo.com --password minhasenha
+// Opções: --gateway http://localhost:8080  --intervalo 2000 (ms)  --passos 60
+// Se o e-mail não existir, a conta é criada.
 
-const http = require('http');
+const args = Object.fromEntries(
+  process.argv.slice(2).reduce((acc, cur, i, all) => (cur.startsWith('--') ? [...acc, [cur.slice(2), all[i + 1]]] : acc), [])
+)
+const GATEWAY = (args.gateway ?? process.env.GATEWAY_URL ?? 'http://localhost:8080').replace(/\/$/, '')
+const EMAIL = args.email ?? process.env.SIM_EMAIL
+const PASSWORD = args.password ?? process.env.SIM_PASSWORD
+const INTERVAL_MS = Number(args.intervalo ?? 2000)
+const STEPS = Number(args.passos ?? 60)
 
-const TRACKING_URL = process.env.TRACKING_URL || 'http://localhost:8083/api/v1/tracking/location';
-const DELIVERY_ID = process.env.DELIVERY_ID || 'd100e840-0000-4000-a000-000000000001';
-const DELIVERER_ID = process.env.DELIVERER_ID || 'u200e840-0000-4000-a000-000000000002';
-
-// Rota simulada (Av. Paulista -> Jardins -> Pinheiros, SP)
-const ROUTE_POINTS = [
-  { lat: -23.561684, lng: -46.655981 }, // Av. Paulista (MASP)
-  { lat: -23.563500, lng: -46.659000 },
-  { lat: -23.565800, lng: -46.663200 },
-  { lat: -23.568200, lng: -46.667500 }, // R. Oscar Freire
-  { lat: -23.571000, lng: -46.672000 },
-  { lat: -23.573500, lng: -46.676500 },
-  { lat: -23.576000, lng: -46.681000 }, // Av. Rebouças
-  { lat: -23.578500, lng: -46.686000 },
-  { lat: -23.581000, lng: -46.691000 }, // Faria Lima / Largo da Batata
-];
-
-let currentIndex = 0;
-
-console.log('🚀 Iniciando simulador de GPS para a entrega:', DELIVERY_ID);
-
-function sendPing() {
-  const point = ROUTE_POINTS[currentIndex];
-  const payload = JSON.stringify({
-    deliveryId: DELIVERY_ID,
-    delivererId: DELIVERER_ID,
-    latitude: point.lat + (Math.random() - 0.5) * 0.0001,
-    longitude: point.lng + (Math.random() - 0.5) * 0.0001,
-    speed: 35.5,
-    bearing: 240.0,
-    timestamp: new Date().toISOString()
-  });
-
-  const url = new URL(TRACKING_URL);
-  const req = http.request(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Content-Length': Buffer.byteLength(payload)
-    }
-  }, (res) => {
-    console.log(`[Ping #${currentIndex + 1}] Lat: ${point.lat}, Lng: ${point.lng} | HTTP Status: ${res.statusCode}`);
-  });
-
-  req.on('error', (err) => {
-    console.log(`[Ping #${currentIndex + 1}] Envio simulado (Servidor indisponível no momento: ${err.message})`);
-  });
-
-  req.write(payload);
-  req.end();
-
-  currentIndex = (currentIndex + 1) % ROUTE_POINTS.length;
+if (!EMAIL || !PASSWORD) {
+  console.error('Informe --email e --password (ou SIM_EMAIL e SIM_PASSWORD).')
+  process.exit(1)
 }
 
-setInterval(sendPing, 2000);
-sendPing();
+async function call(path, { method = 'GET', body, token } = {}) {
+  const res = await fetch(`${GATEWAY}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  })
+  const text = await res.text()
+  const data = text ? JSON.parse(text) : null
+  if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${text}`)
+  return data
+}
+
+async function token() {
+  try {
+    return (await call('/v1/auth/login', { method: 'POST', body: { email: EMAIL, password: PASSWORD } })).accessToken
+  } catch {
+    console.log(`Criando a conta ${EMAIL}…`)
+    return (await call('/v1/auth/register', { method: 'POST', body: { email: EMAIL, password: PASSWORD, role: 'ADMIN' } })).accessToken
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function main() {
+  const access = await token()
+  const orders = (await call('/v1/orders', { token: access })).filter((o) => o.status === 'IN_TRANSIT' && o.originLat != null && o.destLat != null)
+  if (!orders.length) {
+    console.log('Nenhuma entrega em rota (IN_TRANSIT). Use "Iniciar rota" no console e rode de novo.')
+    return
+  }
+  console.log(`Simulando ${orders.length} entregador(es) por ${STEPS} passos de ${INTERVAL_MS} ms. Ctrl+C para parar.`)
+
+  for (let step = 1; step <= STEPS; step++) {
+    const t = step / STEPS
+    await Promise.all(orders.map((o) => {
+      // Trajeto em linha reta com uma leve curva, para parecer deslocamento em ruas.
+      const bend = Math.sin(t * Math.PI) * 0.0015
+      return call('/api/v1/tracking/location', {
+        method: 'POST',
+        token: access,
+        body: {
+          deliveryId: o.id,
+          delivererId: o.delivererId,
+          latitude: o.originLat + (o.destLat - o.originLat) * t + bend,
+          longitude: o.originLng + (o.destLng - o.originLng) * t - bend,
+          speedKmh: 20 + Math.round(Math.random() * 15)
+        }
+      }).catch((err) => console.error(err.message))
+    }))
+    process.stdout.write(`\rpasso ${step}/${STEPS}`)
+    await sleep(INTERVAL_MS)
+  }
+  console.log('\nFim da simulação.')
+}
+
+main().catch((err) => {
+  console.error(err.message)
+  process.exit(1)
+})
