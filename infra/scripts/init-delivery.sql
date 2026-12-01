@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS delivery_orders (
     cancelled_at     TIMESTAMP
 );
 
+-- Colunas usadas pela entidade DeliveryOrder (coordenadas e nomes de exibição do console).
+ALTER TABLE delivery_orders ADD COLUMN IF NOT EXISTS origin_lat     DOUBLE PRECISION;
+ALTER TABLE delivery_orders ADD COLUMN IF NOT EXISTS origin_lng     DOUBLE PRECISION;
+ALTER TABLE delivery_orders ADD COLUMN IF NOT EXISTS dest_lat       DOUBLE PRECISION;
+ALTER TABLE delivery_orders ADD COLUMN IF NOT EXISTS dest_lng       DOUBLE PRECISION;
+ALTER TABLE delivery_orders ADD COLUMN IF NOT EXISTS customer_name  VARCHAR(120);
+ALTER TABLE delivery_orders ADD COLUMN IF NOT EXISTS deliverer_name VARCHAR(120);
+
 CREATE TABLE IF NOT EXISTS order_status_history (
     id          BIGSERIAL        PRIMARY KEY,
     order_id    UUID             NOT NULL REFERENCES delivery_orders(id) ON DELETE CASCADE,
