@@ -55,7 +55,7 @@ graph TD
 | `tracking-service` | 8083 | Ingestão de coordenadas GPS e Redis Geo |
 | `websocket-service` | 8084 | Servidor WebSocket STOMP para push de localização ao vivo |
 | `notification-service` | 8085 | Processador de notificações SMS / Email / Push |
-| `frontend-web` | 3000 | Interface Web SPA com Mapa Leaflet |
+| `frontend-web` | 3000 | Console de despacho (Next.js): entregas, mapa ao vivo e etapas |
 | `PostgreSQL (auth)` | 5432 | Banco relacional de autenticação |
 | `PostgreSQL (delivery)` | 5433 | Banco relacional de entregas |
 | `PostgreSQL (tracking)` | 5434 | Banco relacional de histórico GPS |
@@ -106,14 +106,25 @@ npm install
 npm run dev
 ```
 
-Acesse o painel em: **http://localhost:3000**
+Acesse o console de despacho em: **http://localhost:3000**. No primeiro acesso, use **Criar conta** (o auth-service cria um usuário `ADMIN`).
+
+O console fala só com o **api-gateway** (`NEXT_PUBLIC_GATEWAY_URL`, padrão `http://localhost:8080`): login em `/v1/auth`, entregas em `/v1/orders` e posições ao vivo por STOMP em `/ws-tracking/websocket` (o token vai na query só nesse caminho, porque o navegador não envia cabeçalhos no WebSocket). O gateway libera CORS para `FRONTEND_ORIGIN` (padrão `http://localhost:3000`).
+
+No console dá para:
+- ver a operação por etapa (aguardando aceite, aceita, coletada, em rota, entregue, canceladas e falhas) e filtrar por ela;
+- acompanhar no mapa os entregadores em rota, com o trajeto percorrido e o que falta até o destino;
+- abrir uma entrega e ver ETA (recalculado pela posição atual), trajeto, entregador e linha do tempo;
+- avançar a etapa (aceitar, confirmar coleta, iniciar rota, confirmar entrega) ou cancelar/registrar falha, seguindo as regras do `DeliveryWorkflow`.
+
+Testes da lógica do console: `npm test`.
 
 ### 5. Executar o Simulador de Pings GPS
 
-Para simular um entregador em trânsito pela Av. Paulista e ver o marcador se movendo no mapa:
+Sem um app de entregador, use o simulador para mover os entregadores das entregas **em rota** e ver o mapa atualizar ao vivo. Ele entra pelo gateway, lê `/v1/orders` e envia pings para `/api/v1/tracking/location` (tracking-service → Kafka → websocket-service → console):
 
 ```bash
-node infra/scripts/gps-simulator.js
+node infra/scripts/gps-simulator.js --email despacho@exemplo.com --password suasenha
+# opções: --gateway http://localhost:8080  --intervalo 2000  --passos 60
 ```
 
 ---
