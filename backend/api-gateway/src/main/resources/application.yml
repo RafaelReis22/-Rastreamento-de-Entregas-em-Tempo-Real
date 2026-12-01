@@ -6,27 +6,40 @@ spring:
     name: api-gateway
   cloud:
     gateway:
+      # O console web (Next.js) roda em outra origem e chama o gateway direto.
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: ${FRONTEND_ORIGIN:http://localhost:3000}
+            allowedMethods: [GET, POST, PUT, DELETE, OPTIONS]
+            allowedHeaders: ["*"]
+            allowCredentials: true
+      default-filters:
+        # O websocket-service também envia cabeçalhos CORS; evita cabeçalho duplicado no navegador.
+        - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
+      # Os caminhos abaixo são exatamente os expostos por cada serviço.
       routes:
         - id: auth
-          uri: http://localhost:8081
+          uri: ${AUTH_SERVICE_URL:http://localhost:8081}
           predicates:
-            - Path=/auth/**
+            - Path=/v1/auth/**
         - id: tracking
-          uri: http://localhost:8083
+          uri: ${TRACKING_SERVICE_URL:http://localhost:8083}
           predicates:
-            - Path=/v1/location/**
+            - Path=/api/v1/tracking/**
           filters:
             - name: JwtAuthFilter
         - id: delivery
-          uri: http://localhost:8082
+          uri: ${DELIVERY_SERVICE_URL:http://localhost:8082}
           predicates:
             - Path=/v1/orders/**
           filters:
             - name: JwtAuthFilter
         - id: websocket
-          uri: http://localhost:8084
+          # SockJS: HTTP para info/fallbacks e upgrade para WebSocket no mesmo caminho.
+          uri: ${WEBSOCKET_SERVICE_URL:http://localhost:8084}
           predicates:
-            - Path=/ws/**
+            - Path=/ws-tracking/**
           filters:
             - name: JwtAuthFilter
   data:

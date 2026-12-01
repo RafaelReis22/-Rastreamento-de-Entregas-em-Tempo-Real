@@ -49,6 +49,13 @@ public class DeliveryOrder {
     @Column(name = "dest_lng")
     private Double destLng;
 
+    // Nomes de exibição para o console de despacho (os ids apontam para outros serviços).
+    @Column(name = "customer_name", length = 120)
+    private String customerName;
+
+    @Column(name = "deliverer_name", length = 120)
+    private String delivererName;
+
     @Column(columnDefinition = "TEXT")
     private String notes;
 

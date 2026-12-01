@@ -15,6 +15,7 @@ import reactor.core.publisher.Mono;
 public class JwtAuthFilter extends AbstractGatewayFilterFactory<JwtAuthFilter.Config> {
 
     private static final Logger log = LoggerFactory.getLogger(JwtAuthFilter.class);
+    private static final String WEBSOCKET_PATH = "/ws-tracking";
 
     public static class Config {
         // Configurações personalizáveis se necessário
@@ -28,6 +29,18 @@ public class JwtAuthFilter extends AbstractGatewayFilterFactory<JwtAuthFilter.Co
     public GatewayFilter apply(Config config) {
         return (exchange, chain) -> {
             ServerHttpRequest request = exchange.getRequest();
+
+            // O navegador não envia cabeçalhos no handshake do WebSocket/SockJS:
+            // só nesse caminho o token pode vir na query (?access_token=...).
+            String queryToken = request.getQueryParams().getFirst("access_token");
+            if (!request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)
+                    && request.getPath().value().startsWith(WEBSOCKET_PATH)
+                    && queryToken != null && !queryToken.isBlank()) {
+                ServerHttpRequest withHeader = request.mutate()
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + queryToken)
+                        .build();
+                return chain.filter(exchange.mutate().request(withHeader).build());
+            }
 
             if (!request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)) {
                 log.warn("[Gateway] Requisição bloqueada: cabeçalho Authorization ausente");
